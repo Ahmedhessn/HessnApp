@@ -1,0 +1,95 @@
+# Default values for vprofile
+# This is a YAML-formatted file.
+
+global:
+  dockerhub:
+    username: "01061875164"
+    registry: "docker.io"
+
+# Application Deployment
+app:
+  name: vproapp
+  image:
+    repository: "01061875164/vprofileapp"
+    tag: "latest"
+    pullPolicy: IfNotPresent
+  replicaCount: 1
+  service:
+    type: LoadBalancer
+    port: 80
+    targetPort: 8080
+  resources:
+    limits:
+      cpu: 500m
+      memory: 512Mi
+    requests:
+      cpu: 250m
+      memory: 256Mi
+
+# Database Deployment
+database:
+  name: vprodb
+  image:
+    repository: "01061875164/vprofiledb"
+    tag: "latest"
+    pullPolicy: IfNotPresent
+  replicaCount: 1
+  service:
+    port: 3306
+  env:
+    rootPassword: "vprodbpass"
+    database: "accounts"
+  persistence:
+    enabled: true
+    storageClass: ""
+    accessMode: ReadWriteOnce
+    size: 10Gi
+    hostPath: "/mnt/data/mysql"
+
+# Memcached Deployment
+memcached:
+  name: vpromc
+  image:
+    repository: "memcached"
+    tag: "latest"
+    pullPolicy: IfNotPresent
+  replicaCount: 1
+  service:
+    port: 11211
+  resources:
+    limits:
+      cpu: 200m
+      memory: 256Mi
+    requests:
+      cpu: 100m
+      memory: 128Mi
+
+# RabbitMQ Deployment
+rabbitmq:
+  name: vpromq01
+  image:
+    repository: "rabbitmq"
+    tag: "latest"
+    pullPolicy: IfNotPresent
+  replicaCount: 1
+  service:
+    port: 15672
+  env:
+    username: "guest"
+    password: "guest"
+  resources:
+    limits:
+      cpu: 500m
+      memory: 512Mi
+    requests:
+      cpu: 250m
+      memory: 256Mi
+
+# Secrets
+secrets:
+  dbPassword: "vprodbpass"
+  rmqPassword: "guest"
+
+# Image Pull Secrets (if using private registry)
+imagePullSecrets: []
+

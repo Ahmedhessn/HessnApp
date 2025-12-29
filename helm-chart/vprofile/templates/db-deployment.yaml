@@ -1,0 +1,58 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ .Values.database.name }}
+  labels:
+    app: {{ .Values.database.name }}
+    chart: {{ .Chart.Name }}-{{ .Chart.Version }}
+    release: {{ .Release.Name }}
+spec:
+  replicas: {{ .Values.database.replicaCount }}
+  selector:
+    matchLabels:
+      app: {{ .Values.database.name }}
+  template:
+    metadata:
+      labels:
+        app: {{ .Values.database.name }}
+    spec:
+      containers:
+      - name: {{ .Values.database.name }}
+        image: "{{ .Values.database.image.repository }}:{{ .Values.database.image.tag }}"
+        imagePullPolicy: {{ .Values.database.image.pullPolicy }}
+        ports:
+        - name: {{ .Values.database.name }}-port
+          containerPort: {{ .Values.database.service.port }}
+        env:
+        - name: MYSQL_ROOT_PASSWORD
+          valueFrom:
+            secretKeyRef:
+              name: {{ .Release.Name }}-app-secret
+              key: db-pass
+        - name: MYSQL_DATABASE
+          value: {{ .Values.database.env.database | quote }}
+        volumeMounts:
+        - name: {{ .Values.database.name }}-data
+          mountPath: /var/lib/mysql
+      {{- if .Values.database.persistence.enabled }}
+      {{- if eq .Values.database.persistence.storageClass "" }}
+      volumes:
+      - name: {{ .Values.database.name }}-data
+        hostPath:
+          path: {{ .Values.database.persistence.hostPath }}
+          type: DirectoryOrCreate
+      {{- else }}
+      volumes:
+      - name: {{ .Values.database.name }}-data
+        persistentVolumeClaim:
+          claimName: {{ .Values.database.name }}-pvc
+      {{- end }}
+      {{- end }}
+      initContainers:
+      - name: busybox
+        image: busybox:latest
+        args: ["rm", "-rf", "/var/lib/mysql/lost+found"]
+        volumeMounts:
+        - name: {{ .Values.database.name }}-data
+          mountPath: /var/lib/mysql
+

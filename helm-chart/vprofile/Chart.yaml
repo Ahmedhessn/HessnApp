@@ -1,0 +1,12 @@
+apiVersion: v2
+name: vprofile
+description: A Helm chart for VProfile microservices application
+type: application
+version: 1.0.0
+appVersion: "v2"
+keywords:
+  - vprofile
+  - microservices
+  - java
+maintainers:
+  - name: DevOps Team

@@ -2,17 +2,33 @@ pipeline {
     agent any
 
     environment {
-        DOCKERHUB_USER = '3booda24'
+        DOCKERHUB_USER = '01061875164'
+        DOCKERHUB_PASS = credentials('dockerhub-password')
         APP_IMAGE = 'vprofileapp'
         DB_IMAGE = 'vprofiledb'
-        TAG = 'latest'
+        WEB_IMAGE = 'vprofileweb'
+        TAG = "${env.BUILD_NUMBER}"
+        HELM_CHART_PATH = 'helm-chart/vprofile'
+        HELM_REPO_URL = 'https://charts.example.com' // Update with your Helm repo URL
+        ARGOCD_APP_NAME = 'vprofile'
+        ARGOCD_SERVER = 'argocd.example.com' // Update with your ArgoCD server
     }
 
     stages {
 
         stage('Checkout') {
             steps {
-                git branch: 'Master', url: 'https://github.com/abdelrahmanonline4/dockerized-microservices.git'
+                checkout scm
+            }
+        }
+
+        stage('Build Maven Project') {
+            steps {
+                script {
+                    sh '''
+                        mvn clean install -DskipTests
+                    '''
+                }
             }
         }
 
@@ -20,7 +36,10 @@ pipeline {
             steps {
                 script {
                     dir('Docker-files/app') {
-                        sh "docker build -t ${DOCKERHUB_USER}/${APP_IMAGE}:${TAG} ."
+                        sh """
+                            docker build -t ${DOCKERHUB_USER}/${APP_IMAGE}:${TAG} .
+                            docker tag ${DOCKERHUB_USER}/${APP_IMAGE}:${TAG} ${DOCKERHUB_USER}/${APP_IMAGE}:latest
+                        """
                     }
                 }
             }
@@ -30,7 +49,23 @@ pipeline {
             steps {
                 script {
                     dir('Docker-files/db') {
-                        sh "docker build -t ${DOCKERHUB_USER}/${DB_IMAGE}:${TAG} ."
+                        sh """
+                            docker build -t ${DOCKERHUB_USER}/${DB_IMAGE}:${TAG} .
+                            docker tag ${DOCKERHUB_USER}/${DB_IMAGE}:${TAG} ${DOCKERHUB_USER}/${DB_IMAGE}:latest
+                        """
+                    }
+                }
+            }
+        }
+
+        stage('Build Web Image') {
+            steps {
+                script {
+                    dir('Docker-files/web') {
+                        sh """
+                            docker build -t ${DOCKERHUB_USER}/${WEB_IMAGE}:${TAG} .
+                            docker tag ${DOCKERHUB_USER}/${WEB_IMAGE}:${TAG} ${DOCKERHUB_USER}/${WEB_IMAGE}:latest
+                        """
                     }
                 }
             }
@@ -38,31 +73,81 @@ pipeline {
 
         stage('Push to Docker Hub') {
             steps {
-                withCredentials([usernamePassword(credentialsId: 'dockerhub', usernameVariable: 'USER', passwordVariable: 'PASS')]) {
+                script {
                     sh """
-                        echo $PASS | docker login -u $USER --password-stdin
+                        echo ${DOCKERHUB_PASS} | docker login -u ${DOCKERHUB_USER} --password-stdin
                         docker push ${DOCKERHUB_USER}/${APP_IMAGE}:${TAG}
+                        docker push ${DOCKERHUB_USER}/${APP_IMAGE}:latest
                         docker push ${DOCKERHUB_USER}/${DB_IMAGE}:${TAG}
+                        docker push ${DOCKERHUB_USER}/${DB_IMAGE}:latest
+                        docker push ${DOCKERHUB_USER}/${WEB_IMAGE}:${TAG}
+                        docker push ${DOCKERHUB_USER}/${WEB_IMAGE}:latest
                         docker logout
                     """
                 }
             }
         }
 
-        stage('Deploy to Kubernetes') {
+        stage('Package Helm Chart') {
             steps {
-                sh '''
-                    # Apply only Kubernetes YAML files
-                    kubectl apply -f app-secret.yml
-                    kubectl apply -f db-CIP.yml
-                    kubectl apply -f mc-CIP.yml
-                    kubectl apply -f mcdep.yml
-                    kubectl apply -f rmq-CIP-service.yml
-                    kubectl apply -f rmq-dep.yml
-                    kubectl apply -f vproapp-service.yml
-                    kubectl apply -f vproappdep.yml
-                    kubectl apply -f vprodbdep.yml
-                '''
+                script {
+                    sh """
+                        helm package ${HELM_CHART_PATH} --version ${TAG}
+                        helm repo index . --url ${HELM_REPO_URL}
+                    """
+                }
+            }
+        }
+
+        stage('Update Helm Values') {
+            steps {
+                script {
+                    sh """
+                        sed -i 's|tag:.*|tag: \"${TAG}\"|g' ${HELM_CHART_PATH}/values.yaml
+                        sed -i 's|repository:.*vprofileapp|repository: \"${DOCKERHUB_USER}/vprofileapp\"|g' ${HELM_CHART_PATH}/values.yaml
+                        sed -i 's|repository:.*vprofiledb|repository: \"${DOCKERHUB_USER}/vprofiledb\"|g' ${HELM_CHART_PATH}/values.yaml
+                    """
+                }
+            }
+        }
+
+        stage('Commit and Push Helm Chart') {
+            when {
+                anyOf {
+                    branch 'main'
+                    branch 'master'
+                }
+            }
+            steps {
+                script {
+                    withCredentials([usernamePassword(credentialsId: 'git-credentials', usernameVariable: 'GIT_USER', passwordVariable: 'GIT_PASS')]) {
+                        sh """
+                            git config user.name "Jenkins"
+                            git config user.email "jenkins@example.com"
+                            git add ${HELM_CHART_PATH}/values.yaml
+                            git add *.tgz
+                            git add index.yaml
+                            git commit -m "Update Helm chart for build ${TAG}" || true
+                            git push https://${GIT_USER}:${GIT_PASS}@github.com/YOUR_USERNAME/YOUR_HELM_REPO.git HEAD:main || true
+                        """
+                    }
+                }
+            }
+        }
+
+        stage('Sync ArgoCD Application') {
+            when {
+                anyOf {
+                    branch 'main'
+                    branch 'master'
+                }
+            }
+            steps {
+                script {
+                    sh """
+                        argocd app sync ${ARGOCD_APP_NAME} --server ${ARGOCD_SERVER} || echo "ArgoCD sync skipped - ensure ArgoCD CLI is configured"
+                    """
+                }
             }
         }
     }
@@ -70,10 +155,13 @@ pipeline {
     post {
         success {
             echo "✅ Build and deployment completed successfully."
+            archiveArtifacts artifacts: '*.tgz', fingerprint: true
         }
         failure {
             echo "❌ Pipeline failed. Check logs."
         }
+        always {
+            cleanWs()
+        }
     }
 }
-

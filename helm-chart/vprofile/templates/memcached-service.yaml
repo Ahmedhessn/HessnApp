@@ -1,0 +1,16 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ .Values.memcached.name }}01
+  labels:
+    app: {{ .Values.memcached.name }}
+    chart: {{ .Chart.Name }}-{{ .Chart.Version }}
+    release: {{ .Release.Name }}
+spec:
+  ports:
+  - port: {{ .Values.memcached.service.port }}
+    targetPort: {{ .Values.memcached.name }}-port
+    protocol: TCP
+  selector:
+    app: {{ .Values.memcached.name }}
+
