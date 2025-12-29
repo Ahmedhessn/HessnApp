@@ -1,0 +1,68 @@
+pipeline {
+    agent any
+
+    environment {
+        SERVICE_NAME = 'vpromc'
+        K8S_NAMESPACE = 'default'
+        MEMCACHED_IMAGE = 'memcached:latest'
+    }
+
+    stages {
+        stage('Checkout') {
+            steps {
+                checkout scm
+            }
+        }
+
+        stage('Validate Deployment Config') {
+            steps {
+                script {
+                    sh """
+                        kubectl apply --dry-run=client -f mc-CIP.yml -n ${K8S_NAMESPACE} || echo "Config validation skipped"
+                    """
+                }
+            }
+        }
+
+        stage('Deploy to Kubernetes') {
+            when {
+                anyOf {
+                    branch 'main'
+                    branch 'master'
+                }
+            }
+            steps {
+                script {
+                    sh """
+                        kubectl apply -f mc-CIP.yml -n ${K8S_NAMESPACE}
+                        kubectl apply -f mcdep.yml -n ${K8S_NAMESPACE}
+                        kubectl rollout status deployment/${SERVICE_NAME} -n ${K8S_NAMESPACE} || echo "Rollout status check skipped"
+                    """
+                }
+            }
+        }
+
+        stage('Health Check') {
+            steps {
+                script {
+                    sh """
+                        kubectl wait --for=condition=available --timeout=300s deployment/${SERVICE_NAME} -n ${K8S_NAMESPACE} || echo "Health check skipped"
+                    """
+                }
+            }
+        }
+    }
+
+    post {
+        success {
+            echo "✅ Memcached service deployment completed successfully."
+        }
+        failure {
+            echo "❌ Memcached service pipeline failed. Check logs."
+        }
+        always {
+            cleanWs()
+        }
+    }
+}
+

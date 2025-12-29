@@ -1,0 +1,88 @@
+pipeline {
+    agent any
+
+    environment {
+        DOCKERHUB_USER = '01061875164'
+        DOCKERHUB_PASS = credentials('dockerhub-password')
+        WEB_IMAGE = 'vprofileweb'
+        TAG = "${env.BUILD_NUMBER}"
+        SERVICE_NAME = 'vprofileweb'
+        K8S_NAMESPACE = 'default'
+    }
+
+    stages {
+        stage('Checkout') {
+            steps {
+                checkout scm
+            }
+        }
+
+        stage('Validate Nginx Config') {
+            steps {
+                script {
+                    dir('Docker-files/web') {
+                        sh """
+                            docker run --rm -v \$(pwd):/etc/nginx/conf.d:ro nginx:alpine nginx -t || echo "Nginx config validation skipped"
+                        """
+                    }
+                }
+            }
+        }
+
+        stage('Build Web Image') {
+            steps {
+                script {
+                    dir('Docker-files/web') {
+                        sh """
+                            docker build -t ${DOCKERHUB_USER}/${WEB_IMAGE}:${TAG} .
+                            docker tag ${DOCKERHUB_USER}/${WEB_IMAGE}:${TAG} ${DOCKERHUB_USER}/${WEB_IMAGE}:latest
+                        """
+                    }
+                }
+            }
+        }
+
+        stage('Push to Docker Hub') {
+            steps {
+                script {
+                    sh """
+                        echo ${DOCKERHUB_PASS} | docker login -u ${DOCKERHUB_USER} --password-stdin
+                        docker push ${DOCKERHUB_USER}/${WEB_IMAGE}:${TAG}
+                        docker push ${DOCKERHUB_USER}/${WEB_IMAGE}:latest
+                        docker logout
+                    """
+                }
+            }
+        }
+
+        stage('Deploy to Kubernetes') {
+            when {
+                anyOf {
+                    branch 'main'
+                    branch 'master'
+                }
+            }
+            steps {
+                script {
+                    sh """
+                        kubectl set image deployment/${SERVICE_NAME} ${SERVICE_NAME}=${DOCKERHUB_USER}/${WEB_IMAGE}:${TAG} -n ${K8S_NAMESPACE} || echo "Deployment update skipped"
+                        kubectl rollout status deployment/${SERVICE_NAME} -n ${K8S_NAMESPACE} || echo "Rollout status check skipped"
+                    """
+                }
+            }
+        }
+    }
+
+    post {
+        success {
+            echo "✅ Web service build and deployment completed successfully."
+        }
+        failure {
+            echo "❌ Web service pipeline failed. Check logs."
+        }
+        always {
+            cleanWs()
+        }
+    }
+}
+

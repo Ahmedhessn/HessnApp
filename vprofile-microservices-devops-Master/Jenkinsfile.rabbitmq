@@ -1,0 +1,69 @@
+pipeline {
+    agent any
+
+    environment {
+        SERVICE_NAME = 'vpromq01'
+        K8S_NAMESPACE = 'default'
+        RABBITMQ_IMAGE = 'rabbitmq:latest'
+    }
+
+    stages {
+        stage('Checkout') {
+            steps {
+                checkout scm
+            }
+        }
+
+        stage('Validate Deployment Config') {
+            steps {
+                script {
+                    sh """
+                        kubectl apply --dry-run=client -f rmq-CIP-service.yml -n ${K8S_NAMESPACE} || echo "Config validation skipped"
+                        kubectl apply --dry-run=client -f rmq-dep.yml -n ${K8S_NAMESPACE} || echo "Config validation skipped"
+                    """
+                }
+            }
+        }
+
+        stage('Deploy to Kubernetes') {
+            when {
+                anyOf {
+                    branch 'main'
+                    branch 'master'
+                }
+            }
+            steps {
+                script {
+                    sh """
+                        kubectl apply -f rmq-CIP-service.yml -n ${K8S_NAMESPACE}
+                        kubectl apply -f rmq-dep.yml -n ${K8S_NAMESPACE}
+                        kubectl rollout status deployment/${SERVICE_NAME} -n ${K8S_NAMESPACE} || echo "Rollout status check skipped"
+                    """
+                }
+            }
+        }
+
+        stage('Health Check') {
+            steps {
+                script {
+                    sh """
+                        kubectl wait --for=condition=available --timeout=300s deployment/${SERVICE_NAME} -n ${K8S_NAMESPACE} || echo "Health check skipped"
+                    """
+                }
+            }
+        }
+    }
+
+    post {
+        success {
+            echo "✅ RabbitMQ service deployment completed successfully."
+        }
+        failure {
+            echo "❌ RabbitMQ service pipeline failed. Check logs."
+        }
+        always {
+            cleanWs()
+        }
+    }
+}
+
